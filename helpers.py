@@ -21,7 +21,24 @@ def create_dataset(N, noise_std=NOISE_STD, seed=0, path=None):
     and pickle it to `path` if a path is given.
     """
     rng = np.random.default_rng(seed)
-    raise NotImplementedError("TODO")
+
+    # ln R uniform over the search ranges
+    lo = np.log([RC_RANGE[0], RE_RANGE[0]])
+    hi = np.log([RC_RANGE[1], RE_RANGE[1]])
+    theta = rng.uniform(lo, hi, size=(N, 2))
+
+    # to simulate each board
+    Y_clean = []
+    for ln_RC, ln_RE in theta:
+        R_C, R_E = np.exp(ln_RC), np.exp(ln_RE)
+        X, _ = dc_sweep(R_C, R_E)
+        Y_clean.append(measure(X, R_C))
+    Y_clean = np.array(Y_clean)
+
+    # independent, std noise_std on every value
+    Y = Y_clean + rng.normal(0.0, noise_std, size=Y_clean.shape)
+
+    data = {'Y': Y, 'Y_clean': Y_clean, 'theta': theta}
     if path is not None:
         with open(path, "wb") as fh:
             pickle.dump(data, fh)
@@ -55,14 +72,19 @@ def design_matrix(F, mu, sd):
 
 def rms_log_error(theta_pred, theta_true):
     """TODO 3(b). RMS of (pred - true) for each column, returns shape (2,)."""
-    raise NotImplementedError("TODO")
+    err = np.asarray(theta_pred) - np.asarray(theta_true)
+    return np.sqrt(np.mean(err ** 2, axis=0))
 
 
 def fit_linear_qr(A, T):
     """TODO 3(b). Weights W (p x 2) minimizing ||A W - T||_F, via house_lstsq
     on each column of T."""
-    raise NotImplementedError("TODO")
+    return np.column_stack([house_lstsq(A, T[:, j]) for j in range(T.shape[1])])
 
+def _start(A, T): #helper extra to help build the starting guess
+    W = np.zeros((A.shape[1], T.shape[1]))
+    W[0] = T.mean(axis=0)
+    return W
 
 def fit_linear_gd(A, T, n_iter=5000, record=(100, 1000, 5000)):
     """TODO 3(b). Same weights by gradient descent, fixed step 1/L as in the
@@ -71,7 +93,16 @@ def fit_linear_gd(A, T, n_iter=5000, record=(100, 1000, 5000)):
     Return (W, snaps) where snaps[k] is a copy of W after k iterations, for
     each k in `record`.
     """
-    raise NotImplementedError("TODO")
+    n = A.shape[0]
+    L = np.linalg.norm(A, 2) ** 2 / n  # Lipschitz constant of the gradient
+    alpha = 1.0 / L
+    W = _start(A, T)
+    snaps = {}
+    for k in range(1, n_iter + 1):
+        W = W - alpha * (A.T @ (A @ W - T)) / n
+        if k in record:
+            snaps[k] = W.copy()
+    return W, snaps
 
 
 def fit_linear_gs(A, T, n_iter=5000, record=(100, 1000, 5000)):
@@ -79,4 +110,17 @@ def fit_linear_gs(A, T, n_iter=5000, record=(100, 1000, 5000)):
     one sweep over all rows of W per iteration, both columns of T at once.
     Same start and same return values as fit_linear_gd.
     """
-    raise NotImplementedError("TODO")
+    n = A.shape[0]
+    M = A.T @ A/n
+    B = A.T @ T/n
+    p = M.shape[0]
+    W = _start(A,T)
+    snaps = {}
+
+    for k in range(1, n_iter + 1):
+        for i in range(p):
+            W[i] = (B[i] - M[i] @ W + M[i, i]*W[i])/ M[i, i]
+
+        if k in record:
+            snaps[k] = W.copy()
+        return W, snaps
