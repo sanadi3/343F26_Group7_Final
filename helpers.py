@@ -123,4 +123,4 @@ def fit_linear_gs(A, T, n_iter=5000, record=(100, 1000, 5000)):
 
         if k in record:
             snaps[k] = W.copy()
-        return W, snaps
+    return W, snaps
